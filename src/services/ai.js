@@ -1,10 +1,30 @@
 import { analyzeDoctorMessage } from '../lib/patient.js';
 
-// All requests are hosted API calls through Puter.js. No local model is used.
+// Hosted, keyless, OpenAI-compatible endpoints. No API key, no account, no SDK.
+// Rotation order: OVHcloud (EU, anonymous lane) first, then the AI Horde
+// community lane. Every entry below was verified live from the browser origin.
 export const AI_MODELS = [
-  { id: 'google/gemini-3.8-flash', name: 'Gemini', vendor: 'Google', color: '#5577d8' },
-  { id: 'mistralai/mistral-small-2603', name: 'Mistral', vendor: 'Mistral AI', color: '#e79055' },
-  { id: 'google/gemma-4-31b-it', name: 'Gemma', vendor: 'Google', color: '#6a8f7d' },
+  {
+    id: 'gpt-oss-120b',
+    name: 'GPT-OSS',
+    vendor: 'OVHcloud',
+    url: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions',
+    note: 'مجاني بدون مفتاح · حد مجهول 2 طلب/دقيقة لكل موديل',
+  },
+  {
+    id: 'Qwen3.8-27B',
+    name: 'Qwen',
+    vendor: 'OVHcloud',
+    url: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions',
+    note: 'مجاني بدون مفتاح · حد مجهول 2 طلب/دقيقة لكل موديل',
+  },
+  {
+    id: 'koboldcpp/Apertus-v1.5-8B',
+    name: 'Apertus',
+    vendor: 'AI Horde',
+    url: 'https://oai.aihorde.net/v1/chat/completions',
+    note: 'شبكة تطوعية · بدون مفتاح · أقل أولوية في الطابور',
+  },
 ];
 
 let preferredModel = 0;
@@ -43,46 +63,46 @@ function systemPrompt(patient, therapeuticState = {}) {
 - عدد دورات الحديث مع الطبيب: ${therapeuticState.turns || 0}. مرحلة الجلسة: ${therapeuticState.phase || 'بناء الثقة'}.`;
 }
 
-function extractText(response) {
-  if (!response) return '';
-  if (typeof response === 'string') return response;
-  if (typeof response.text === 'string') return response.text;
-  const content = response.message?.content ?? response.content;
+function extractText(data) {
+  const message = data?.choices?.[0]?.message ?? data?.message ?? data;
+  if (typeof message === 'string') return message;
+  const content = message?.content ?? message?.text;
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
     return content
-      .filter((part) => part?.type === 'text' || typeof part?.text === 'string')
-      .map((part) => part.text || '')
+      .filter((part) => typeof part?.text === 'string')
+      .map((part) => part.text)
       .join('');
   }
-  return response.message?.text || response.choices?.[0]?.message?.content || '';
+  return '';
 }
 
-async function waitForPuter(timeoutMs = 10000) {
-  const started = Date.now();
-  while (!window.puter?.ai?.chat) {
-    if (Date.now() - started > timeoutMs) throw new Error('تعذر تحميل مكتبة الاتصال بالذكاء الاصطناعي.');
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  }
-  return window.puter;
-}
-
-async function requestModel(puter, model, messages, parentSignal) {
+async function requestModel(model, messages, parentSignal) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 55000);
+  const timeout = setTimeout(() => controller.abort(), model.timeoutMs || 55000);
   const abortFromParent = () => controller.abort();
   parentSignal?.addEventListener('abort', abortFromParent, { once: true });
 
   try {
-    const response = await puter.ai.chat(messages, {
-      model: model.id,
-      max_tokens: 230,
-      temperature: 0.82,
-      normalize: true,
-      fallback: true,
+    const response = await fetch(model.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(model.headers || {}) },
+      body: JSON.stringify({
+        model: model.id,
+        messages,
+        max_tokens: 420,
+        temperature: 0.85,
+      }),
       signal: controller.signal,
     });
-    const text = extractText(response).trim();
+
+    if (!response.ok) {
+      const detail = (await response.text().catch(() => '')).slice(0, 160);
+      throw new Error(`رفض المزود الطلب (${response.status}) ${detail}`);
+    }
+
+    const data = await response.json().catch(() => null);
+    const text = extractText(data).trim();
     if (!text) throw new Error('وصل رد فارغ من المزود.');
     return text;
   } finally {
@@ -130,25 +150,21 @@ export async function getPatientReply({ patient, messages, therapeuticState, onM
   ];
 
   let lastError;
-  try {
-    const puter = await waitForPuter();
-    for (let offset = 0; offset < AI_MODELS.length; offset += 1) {
-      const index = (preferredModel + offset) % AI_MODELS.length;
-      const model = AI_MODELS[index];
-      try {
-        onModelChange?.(model, 'connecting');
-        const text = await requestModel(puter, model, requestMessages, signal);
-        preferredModel = index;
-        onModelChange?.(model, 'ready');
-        return { text, model, fallback: false };
-      } catch (error) {
-        if (signal?.aborted) throw error;
-        lastError = error;
-        onModelChange?.(model, 'failed');
-      }
+  for (let offset = 0; offset < AI_MODELS.length; offset += 1) {
+    if (signal?.aborted) break;
+    const index = (preferredModel + offset) % AI_MODELS.length;
+    const model = AI_MODELS[index];
+    try {
+      onModelChange?.(model, 'connecting');
+      const text = await requestModel(model, requestMessages, signal);
+      preferredModel = index;
+      onModelChange?.(model, 'ready');
+      return { text, model, fallback: false };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      lastError = error;
+      onModelChange?.(model, 'failed');
     }
-  } catch (error) {
-    lastError = error;
   }
 
   return {

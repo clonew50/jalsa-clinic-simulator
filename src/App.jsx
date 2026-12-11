@@ -217,8 +217,8 @@ function CoachPanel({ patient, messages, categories, therapeutic, lastFeedback, 
           <strong>{connection.status === 'fallback' ? 'ردود احتياطية مؤقتًا' : 'متصل بالذكاء الاصطناعي'}</strong>
           <span className={`status-dot ${connection.status}`} />
         </div>
-        <p>{connection.status === 'fallback' ? 'المزودات غير متاحة؛ أعد المحاولة برسالتك الجاية.' : `${connection.model?.name || 'Gemini'} عبر Puter API · بدون مفاتيح`}</p>
-        <small>أول طلب ممكن يظهر نافذة تسجيل دخول Puter المجانية · تبديل تلقائي بين Gemini وMistral وGemma</small>
+        <p>{connection.status === 'fallback' ? 'المزودات غير متاحة؛ أعد المحاولة برسالتك الجاية.' : `${connection.model?.name || 'GPT-OSS'} · ${connection.model?.vendor || 'OVHcloud'} · بدون مفتاح`}</p>
+        <small>تبديل تلقائي بين OVHcloud وAI Horde · بدون تسجيل دخول ولا مفاتيح</small>
       </section>
     </aside>
   );
@@ -431,7 +431,7 @@ export default function App() {
     setIsTyping(true);
     if (authHintTimerRef.current) window.clearTimeout(authHintTimerRef.current);
     authHintTimerRef.current = window.setTimeout(() => {
-      setToast({ type: 'warning', text: 'لو ظهرتلك نافذة Puter، سجّل دخولك المجاني منها. أول تسجيل دخول بيتم مرة واحدة وبعدها الردود بتشتغل تلقائيًا.' });
+      setToast({ type: 'warning', text: 'الرد بياخد وقت أطول من المعتاد. المزودات المجانية بتبطّئ أحيانًا أو حدها 2 طلب/دقيقة، جرّب تاني بعد لحظات.' });
     }, 8000);
 
     const controller = new AbortController();
@@ -458,7 +458,7 @@ export default function App() {
     if (authHintTimerRef.current) window.clearTimeout(authHintTimerRef.current);
     if (result.fallback) {
       setConnection({ status: 'fallback', model: null });
-      setToast({ type: 'warning', text: 'المزودات مش متاحة دلوقتي، فالمريض بيرد بوضع احتياطي. سجّل دخول Puter أو جرّب تاني برسالتك الجاية.' });
+      setToast({ type: 'warning', text: 'المزودات مش متاحة دلوقتي، فالمريض بيرد بوضع احتياطي مش ذكاء اصطناعي. استنى لحظة وجرّب تاني برسالتك الجاية.' });
     }
   };
 
